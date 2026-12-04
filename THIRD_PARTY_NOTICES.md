@@ -13,3 +13,11 @@ O Laplace Reader inclui, sem modificações relevantes, os seguintes componentes
 | Fontes do [Google Fonts](https://fonts.google.com) | — | SIL Open Font License 1.1 | tipografia (carregadas do Google Fonts) |
 
 Os textos completos das licenças estão nos repositórios de cada projeto.
+
+## Versão para Windows (pasta `desktop/`)
+
+- **Electron** — MIT License. https://www.electronjs.org
+- **Tesseract OCR 5.5** (binário nativo, conda-forge) — Apache License 2.0. https://github.com/tesseract-ocr/tesseract
+- **Leptonica** — licença BSD de 2 cláusulas. http://www.leptonica.org
+- Bibliotecas de suporte do Tesseract (libpng, libjpeg-turbo, libtiff, libwebp, zlib, zstd, ICU, libarchive, libcurl, OpenSSL, libxml2 e outras), cada uma sob sua própria licença livre.
+- **Fontes** (pacotes @fontsource, de Google Fonts) — SIL Open Font License 1.1.

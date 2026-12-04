@@ -31,3 +31,7 @@ Depois da primeira visita o app funciona sem internet. O reconhecimento de texto
 ## Bibliotecas de terceiros
 
 Veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Versão para Windows
+
+Há uma versão para computador, com OCR nativo mais rápido e funcionamento totalmente offline. O código fica na pasta [`desktop/`](desktop/), e o instalador pronto é distribuído à parte (veja a página de Releases, quando houver).

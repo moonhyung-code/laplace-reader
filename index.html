@@ -461,6 +461,7 @@ html{-webkit-text-size-adjust:100%}
     <p class="sub">Atalhos</p>
     <p class="hint"><kbd>L</kbd> ouvir · <kbd>Espaço</kbd> pausar a voz · <kbd>R</kbd> palavra a palavra · <kbd>F</kbd> tela cheia · <kbd>J</kbd>/<kbd>K</kbd> parágrafos · <kbd>B</kbd> leitura biônica · <kbd>G</kbd> grifar · <kbd>1</kbd>–<kbd>6</kbd> cor na seleção · <kbd>Ctrl</kbd>+<kbd>S</kbd> salvar PDF.</p>
     <button class="btn" id="reset" style="width:100%;margin-top:12px">Restaurar padrão</button>
+    <button class="btn" id="clearCache" style="width:100%;margin-top:8px">Limpar cache de livros</button>
   </div></details>
 </aside>
 
@@ -594,6 +595,7 @@ $('#follow').addEventListener('change',e=>{S.follow=e.target.checked;save()});
 $('#forceOcr').addEventListener('change',e=>{S.forceOcr=e.target.checked;save()});
 $('#ocr').addEventListener('change',e=>{S.ocr=e.target.value;save()});
 $('#reset').addEventListener('click',()=>{S={...D};apply();render();fillVoices()});
+$('#clearCache').addEventListener('click',async()=>{await DocCache.clear();say('Cache de livros apagado. O próximo arquivo aberto será processado do zero.')});
 
 /* ---------- renderização ---------- */
 function bion(w){
@@ -860,42 +862,64 @@ async function odtParas(buf){
 }
 
 /* ---------- OCR ---------- */
-let ocrW=null,ocrLang='',ocrCb=null;const TD={};
-async function getOcr(){
+// motor nativo (versão para computador) ou vários workers WebAssembly em paralelo (navegador)
+const DESK=window.laplaceNative||null,NAT=DESK&&DESK.native?DESK:null;let curPath='';
+const TD={};let ocrPool=null;
+const ocrN=()=>NAT?Math.max(1,NAT.cores||2):Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
+async function getPool(){
   if(!window.Tesseract)throw new Error('O motor de OCR não carregou.');
-  if(ocrW&&ocrLang===S.ocr)return ocrW;
-  if(ocrW){try{await ocrW.terminate()}catch(e){}ocrW=null}
+  if(ocrPool&&ocrPool.lang===S.ocr)return ocrPool;
+  if(ocrPool){const old=ocrPool;ocrPool=null;old.ws.forEach(w=>w.terminate().catch(()=>{}))}
   say('Preparando o reconhecimento de texto (primeira vez pode levar alguns segundos)…',null,true);
   const base=LIB+'tess/';
   const langs=await Promise.all(S.ocr.split('+').map(async c=>{
     if(!TD[c]){const r=await fetch(base+c+'.traineddata.b64.txt');if(!r.ok)throw new Error('Não consegui baixar o idioma do OCR.');
       const b=atob((await r.text()).trim()),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);TD[c]=u}
     return {code:c,data:TD[c]}}));
-  ocrW=await Tesseract.createWorker(langs,1,{workerPath:base+'worker.min.js',corePath:base,workerBlobURL:false,cacheMethod:'none',logger:m=>ocrCb&&ocrCb(m)});
-  ocrLang=S.ocr;return ocrW;
+  const mk=()=>Tesseract.createWorker(langs.map(l=>({code:l.code,data:l.data.slice()})),1,{workerPath:base+'worker.min.js',corePath:base,workerBlobURL:false,cacheMethod:'none'});
+  const ws=[await mk()];
+  const pool={lang:S.ocr,ws,free:[ws[0]],wait:[],n:ocrN(),
+    async take(){if(this.free.length)return this.free.pop();
+      if(this.ws.length<this.n){const w=await mk();this.ws.push(w);return w}
+      return new Promise(r=>this.wait.push(r))},
+    give(w){const r=this.wait.shift();if(r)r(w);else this.free.push(w)}};
+  ocrPool=pool;return pool;
 }
-async function ocrText(src,label,n,total){
-  const w=await getOcr();
-  ocrCb=m=>{if(m.status==='recognizing text')say(`Reconhecendo texto — ${label} ${n} de ${total}`,((n-1)+m.progress)/total,true)};
-  say(`Reconhecendo texto — ${label} ${n} de ${total}`,(n-1)/total,true);
-  const {data}=await w.recognize(src);
-  lastOcrWords=(data.words||[]).map(x=>({t:x.text,b:x.bbox}));
-  return data.text||'';
+const toPng=cv=>new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('Falha ao preparar a imagem para o OCR.')),'image/png'));
+// reconhece uma imagem/canvas → {text, words:[{t,b:{x0,y0,x1,y1}}]}
+async function ocrRun(src){
+  if(NAT){
+    let blob=src;
+    if(src instanceof HTMLCanvasElement)blob=await toPng(src);
+    return NAT.ocr(new Uint8Array(await blob.arrayBuffer()),S.ocr);
+  }
+  const pool=await getPool(),w=await pool.take();
+  try{const {data}=await w.recognize(src);return {text:data.text||'',words:(data.words||[]).map(x=>({t:x.text,b:x.bbox}))}}
+  finally{pool.give(w)}
 }
-let lastOcrWords=[];
-async function ocrImage(src,label,n,total){
-  return textToParas(await ocrText(src,label,n,total)).filter(p=>/[\p{L}\p{N}]{2}/u.test(p.t));
-}
+const ocrParas=t=>textToParas(t).filter(p=>/[\p{L}\p{N}]{2}/u.test(p.t));
 async function imagesParas(files){
   files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
-  const out=[];
-  for(let k=0;k<files.length;k++){
+  let done=0;const T=files.length;
+  say(`Reconhecendo texto — ${T>1?'imagem 1 de '+T:'imagem'}`,0,true);
+  const res=await Promise.all(files.map(async f=>{
     if(cancelLoad)throw new Error('cancel');
-    const ps=await ocrImage(files[k],files.length>1?'imagem':'imagem',k+1,files.length);
-    ps.forEach(p=>p.sec=files.length>1?'imagem '+(k+1):'');out.push(...ps);
-  }
+    const r=await ocrRun(f);done++;
+    if(cancelLoad)throw new Error('cancel');
+    say(`Reconhecendo texto — ${done} de ${T} ${T>1?'imagens':'imagem'}`,done/T,true);return r}));
+  const out=[];
+  res.forEach((r,k)=>{const ps=ocrParas(r.text);ps.forEach(p=>p.sec=T>1?'imagem '+(k+1):'');out.push(...ps)});
   return out;
 }
+
+/* ---------- cache do texto extraído ---------- */
+const DocCache={max:12,
+  async get(k){try{const r=await IDB.tx('docs','readonly',s=>s.get(k));if(r){r.t=Date.now();IDB.tx('docs','readwrite',s=>s.put(r)).catch(()=>{})}return r||null}catch(e){return null}},
+  async put(k,v){try{await IDB.tx('docs','readwrite',s=>s.put({k,t:Date.now(),...v}));
+    const all=await IDB.tx('docs','readonly',s=>s.getAll());all.sort((a,b)=>b.t-a.t);
+    for(const r of all.slice(this.max))await IDB.tx('docs','readwrite',s=>s.delete(r.k))}catch(e){}},
+  clear(){return IDB.tx('docs','readwrite',s=>s.clear()).catch(()=>{})}};
+async function sha(buf){try{const h=await crypto.subtle.digest('SHA-256',buf);return [...new Uint8Array(h)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')}catch(e){return ''}}
 
 /* ---------- PDF ---------- */
 async function renderPage(page){
@@ -945,47 +969,79 @@ async function pageHighlights(page,p){
 async function pdfParas(buf){
   if(!window.pdfjsLib)throw new Error('O leitor de PDF não carregou.');
   const orig=buf.slice();
-  const pdf=await pdfjsLib.getDocument({data:buf}).promise;const out=[],boxes=[],anns=[];let ocrPages=0,learnPages=0,decPages=0;
-  const fkey='lume-font:'+(pdf.fingerprints&&pdf.fingerprints[0]||'');
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;const N=pdf.numPages;
+  const fp=pdf.fingerprints&&pdf.fingerprints[0]||'';
+  // chave do cache: identidade do PDF + amostra do texto da 1ª página + opções que mudam o resultado
+  let sample='';try{sample=(await (await pdf.getPage(1)).getTextContent()).items.map(i=>i.str||'').join('').slice(0,400)}catch(e){}
+  const ck=['pdf',fp,N,await sha(new TextEncoder().encode(sample)),S.forceOcr?'f':'',S.ocr,'v1'].join('|');
+  const hit=fp?await DocCache.get(ck):null;
+  if(hit){
+    const anns=[];
+    for(let n=1;n<=N;n++){if(cancelLoad)throw new Error('cancel');
+      if(n%20===1)say(`Abrindo do cache — página ${n} de ${N}`,n/N,true);
+      const page=await pdf.getPage(n);anns.push(...await pageHighlights(page,n-1));page.cleanup()}
+    const m=hit.paras;m.ocrPages=hit.ocrPages;m.learnPages=hit.learnPages;m.decPages=hit.decPages;m.cached=true;m.pdf={orig,boxes:hit.boxes,anns};return m;
+  }
+  const out=[],boxes=[],anns=[];let ocrPages=0,learnPages=0,decPages=0,ocrDone=0,ocrTot=0;
+  const fkey='lume-font:'+fp;
   let st=Cipher.newState();try{const o=JSON.parse(localStorage.getItem(fkey)||'null');if(o&&o.fm)st={...st,...o}}catch(e){}
-  const N=pdf.numPages;
-  for(let n=1;n<=N;n++){
-    if(cancelLoad)throw new Error('cancel');
-    say(learnPages?`Decifrando a fonte do PDF — página ${n} de ${N}`:`Extraindo texto — página ${n} de ${N}`,n/N,true);
+  const K=ocrN();
+  const chk=()=>{if(cancelLoad)throw new Error('cancel')};
+  async function prep(n){
     const page=await pdf.getPage(n),tc=await page.getTextContent();
     const items=tc.items.filter(it=>typeof it.str==='string');
     Cipher.stat(st,items);
-    const ciph=!S.forceOcr&&items.some(it=>it.str.trim()&&Cipher.isC(st,it.fontName));
-    let ps;
-    if(ciph){
-      // fonte sem mapa de letras: decodifica com o que já aprendeu; se faltar letra, aprende com OCR desta página
-      const rec=Cipher.recode(st,items,await pageGlyphs(page));
-      let dec=Cipher.decode(st,rec);
-      if(dec.unknown>0){
-        const cv=await renderPage(page),t=await ocrText(cv,'aprendendo a fonte, página',n,N);cv.width=cv.height=0;
-        Cipher.learn(st,rec,t);dec=Cipher.decode(st,rec);
-        if(dec.unknown>0)dec.items=Cipher.patch(st,rec,t);
-        learnPages++;
-        try{localStorage.setItem(fkey,JSON.stringify({fs:st.fs,fm:st.fm}))}catch(e){}
-      }else decPages++;
+    const I={n,page,items,ciph:!S.forceOcr&&items.some(it=>it.str.trim()&&Cipher.isC(st,it.fontName))};
+    if(I.ciph){I.rec=Cipher.recode(st,items,await pageGlyphs(page));I.need=Cipher.decode(st,I.rec).unknown>0}
+    else{I.broken=looksBroken(items.map(it=>it.str).join(' '));I.need=S.forceOcr||I.broken}
+    return I;
+  }
+  const lbl=()=>learnPages||st.fm&&Object.keys(st.fm).length?'Decifrando a fonte do PDF':'Reconhecendo texto';
+  async function ocrPage(I){
+    chk();const cv=await renderPage(I.page);chk();
+    const r=await ocrRun(cv);r.vp=cv.vp;cv.width=cv.height=0;ocrDone++;
+    say(`${lbl()} — ${ocrDone} de ${ocrTot} página${ocrTot>1?'s':''} por OCR (página ${I.n} de ${N}${K>1?`, ${K} ao mesmo tempo`:""})`,I.n/N,true);
+    return r;
+  }
+  async function finish(I){
+    const n=I.n;let ps;
+    if(I.ciph){
+      let dec=Cipher.decode(st,I.rec);
+      if(dec.unknown>0&&!I.ocr){ocrTot++;I.ocr=await ocrPage(I);Cipher.learn(st,I.rec,I.ocr.text);dec=Cipher.decode(st,I.rec)}
+      if(dec.unknown>0)dec.items=Cipher.patch(st,I.rec,I.ocr.text);
+      if(I.ocr)learnPages++;else decPages++;
       ps=pageParas(dec.items,n);boxes.push(...itemBoxes(dec.items,n-1));
     }else{
-      ps=pageParas(items,n);
-      const broken=looksBroken(items.map(it=>it.str).join(' '));
-      let usedOcr=false;
-      if(S.forceOcr||broken){
-        const cv=await renderPage(page),o=await ocrImage(cv,'página',n,N);
-        if(o.length){ps=o.map(p=>({...p,sec:'página '+n}));ocrPages++;usedOcr=true;boxes.push(...ocrBoxes(lastOcrWords,cv.vp,n-1))}else if(broken)ps=[];
-        cv.width=cv.height=0;
-      }
-      if(!usedOcr)boxes.push(...itemBoxes(items,n-1));
+      ps=pageParas(I.items,n);let used=false;
+      if(I.need&&I.ocr){const o=ocrParas(I.ocr.text);
+        if(o.length){ps=o.map(p=>({...p,sec:'página '+n}));ocrPages++;used=true;boxes.push(...ocrBoxes(I.ocr.words,I.ocr.vp,n-1))}else if(I.broken)ps=[]}
+      if(!used)boxes.push(...itemBoxes(I.items,n-1));
     }
-    anns.push(...await pageHighlights(page,n-1));
-    out.push(...ps);
+    anns.push(...await pageHighlights(I.page,n-1));
+    out.push(...ps);I.page.cleanup();
   }
+  let n=1;
+  while(n<=N){
+    chk();
+    if(n%10===1&&!ocrTot)say(`Extraindo texto — página ${n} de ${N}`,n/N,true);
+    const I=await prep(n);
+    if(!I.need){await finish(I);n++;continue}
+    // página precisa de OCR: junta as próximas que também precisam e reconhece todas ao mesmo tempo
+    const win=[I];let m=n+1,needs=1;
+    while(needs<K&&m<=N&&m<n+K*4){const J=await prep(m);win.push(J);if(J.need)needs++;m++}
+    ocrTot+=needs;
+    await Promise.all(win.filter(J=>J.need).map(async J=>{J.ocr=await ocrPage(J)}));
+    let learned=false;
+    for(const J of win)if(J.ciph&&J.ocr){Cipher.learn(st,J.rec,J.ocr.text);learned=true}
+    if(learned)try{localStorage.setItem(fkey,JSON.stringify({fs:st.fs,fm:st.fm}))}catch(e){}
+    for(const J of win)await finish(J);
+    n=m;
+  }
+  if(learnPages)try{localStorage.setItem(fkey,JSON.stringify({fs:st.fs,fm:st.fm}))}catch(e){}
   const merged=[];
   for(const p of out){const prev=merged[merged.length-1];
     if(prev&&!prev.h&&!p.h&&p.sec!==prev.sec&&!/[.!?:;"”)]$/.test(prev.t)&&/^[a-zà-ú]/.test(p.t))prev.t=joinLine(prev.t,p.t);else merged.push(p)}
+  if(fp)await DocCache.put(ck,{paras:merged.map(p=>({...p})),boxes,ocrPages,learnPages,decPages});
   merged.ocrPages=ocrPages;merged.learnPages=learnPages;merged.decPages=decPages;merged.pdf={orig,boxes,anns};return merged;
 }
 // texto extraído que não forma palavras = fonte sem mapa de caracteres (ou página escaneada)
@@ -1029,15 +1085,21 @@ let busy=false;
 async function loadFiles(list,opt={}){
   const files=[...list];if(!files.length||busy)return;
   busy=true;cancelLoad=false;ttsStop();savePos();curRecent=null;
+  curPath=DESK&&files.length===1?(files[0].__path||DESK.pathOf(files[0])):'';
   const f=files[0],imgs=files.filter(isImg);
   const name=imgs.length>1&&imgs.length===files.length?`${imgs.length} imagens`:f.name;
   say('Abrindo “'+name+'”…',null,true);
   try{
     let ps,note='';
-    if(imgs.length===files.length)ps=await imagesParas(imgs);
+    if(imgs.length===files.length){
+      const parts=await Promise.all(imgs.map(async f=>f.name+':'+await sha(await f.arrayBuffer())));
+      const ck=['img',await sha(new TextEncoder().encode(parts.sort().join('|'))),S.ocr,'v1'].join('|');
+      const hit=await DocCache.get(ck);
+      if(hit)ps=hit.paras;else{ps=await imagesParas(imgs);if(ps.length)await DocCache.put(ck,{paras:ps.map(p=>({...p}))})}
+    }
     else{
       const e=ext(f);
-      if(e==='pdf'||f.type==='application/pdf'){ps=await pdfParas(new Uint8Array(await f.arrayBuffer()));if(ps.learnPages||ps.decPages)note=`Este PDF usa fontes sem mapa de letras. O Laplace Reader aprendeu a decifrá-las por OCR em ${ps.learnPages} página${ps.learnPages===1?'':'s'} e decodificou ${ps.decPages} direto pelo código da fonte${ps.ocrPages?`; ${ps.ocrPages} página${ps.ocrPages>1?'s foram lidas':' foi lida'} só por OCR`:''}.`;else if(ps.ocrPages)note=`${ps.ocrPages} página${ps.ocrPages>1?'s':''} sem texto utilizável (escaneada ou com fonte sem mapa de letras) ${ps.ocrPages>1?'foram lidas':'foi lida'} por OCR — confira trechos estranhos.`}
+      if(e==='pdf'||f.type==='application/pdf'){ps=await pdfParas(new Uint8Array(await f.arrayBuffer()));if(ps.cached)note='Texto carregado do cache — este livro já tinha sido processado antes.';else if(ps.learnPages||ps.decPages)note=`Este PDF usa fontes sem mapa de letras. O Laplace Reader aprendeu a decifrá-las por OCR em ${ps.learnPages} página${ps.learnPages===1?'':'s'} e decodificou ${ps.decPages} direto pelo código da fonte${ps.ocrPages?`; ${ps.ocrPages} página${ps.ocrPages>1?'s foram lidas':' foi lida'} só por OCR`:''}.`;else if(ps.ocrPages)note=`${ps.ocrPages} página${ps.ocrPages>1?'s':''} sem texto utilizável (escaneada ou com fonte sem mapa de letras) ${ps.ocrPages>1?'foram lidas':'foi lida'} por OCR — confira trechos estranhos.`}
       else if(e==='epub')ps=await epubParas(await f.arrayBuffer());
       else if(e==='docx'){if(!window.mammoth)throw new Error('O leitor de DOCX não carregou.');ps=htmlToParas((await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value)}
       else if(e==='odt')ps=await odtParas(await f.arrayBuffer());
@@ -1061,7 +1123,7 @@ function setDoc(ps,name){
   docKey=name+':'+all.length;loadHl();
   docLang=detectLang(all);text.lang=docLang;fillVoices();
   $('#docname').textContent=name;document.title=name.replace(/\.[a-z0-9]+$/i,'')+' — Laplace Reader';
-  docPdf=ps.pdf?{...ps.pdf,name}:null;geo=[];
+  docPdf=ps.pdf?{...ps.pdf,name,path:curPath}:null;geo=[];
   render();
   let msg='';
   if(docPdf){geo=alignGeo(words,docPdf.boxes);const k=importHl();if(k){saveHl();render();msg=`${k} grifo${k>1?'s':''} que já ${k>1?'estavam':'estava'} no PDF ${k>1?'foram recuperados':'foi recuperado'}.`}}
@@ -1173,7 +1235,12 @@ async function savePdf(auto){
     const {bytes,n,miss}=await buildPdf();
     const fname=docPdf.name.replace(/\.pdf$/i,'').replace(/ \(grifado\)$/,'')+' (grifado).pdf';
     const blob=new Blob([bytes],{type:'application/pdf'});
-    if(dl)await dl.save({filename:fname,data:blob});
+    if(DESK){
+      const u8=new Uint8Array(bytes);
+      if(docPdf.savePath)await DESK.write(docPdf.savePath,u8);
+      else{const dir=docPdf.path?docPdf.path.replace(/[\\/][^\\/]*$/,''):'';const p=await DESK.saveAs(u8,fname,dir);if(!p)throw {code:'declined'};docPdf.savePath=p}
+    }
+    else if(dl)await dl.save({filename:fname,data:blob});
     else{
       const file=new File([blob],fname,{type:'application/pdf'});
       if(matchMedia('(pointer:coarse)').matches&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -1181,12 +1248,18 @@ async function savePdf(auto){
       }else{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
     }
     dirty=false;updSave();
-    say(`PDF salvo com ${n} grifo${n===1?'':'s'}: “${fname}”.`+(miss?` ${miss} palavra${miss>1?'s':''} sem posição na página ficaram de fora.`:''));
+    say(`PDF salvo com ${n} grifo${n===1?'':'s'}: “${DESK&&docPdf.savePath?docPdf.savePath:fname}”.`+(miss?` ${miss} palavra${miss>1?'s':''} sem posição na página ficaram de fora.`:''));
   }catch(e){
     say(e&&e.code==='declined'?'Salvamento cancelado.':e&&e.code==='rate_limited'?'Já há um salvamento esperando confirmação.':e&&(e.code==='unavailable'||e.code==='host_unavailable')?'Este ambiente não permite baixar arquivos. Abra o Laplace Reader no claude.ai, num navegador de computador.':'Não consegui salvar o PDF'+(e&&e.message?': '+e.message:'.'),null,false,e&&e.code==='declined'?'':'err');
   }finally{saving=false;if(saveAgain){saveAgain=false;savePdf(true)}}
 }
-$('#savePdf').addEventListener('click',()=>savePdf());$('#saveBtn').addEventListener('click',()=>savePdf());
+$('#savePdf').addEventListener('click',()=>savePdf());
+if(DESK){
+  DESK.onOpenFiles(fs=>loadFiles(fs.map(f=>{const x=new File([f.data],f.name);x.__path=f.path;return x})));
+  const LN={spa:'Espanhol',fra:'Francês',deu:'Alemão',ita:'Italiano',lat:'Latim'},sel=$('#ocr');
+  if(NAT)for(const c of DESK.langs||[])if(LN[c]&&!sel.querySelector(`option[value="${c}"]`)){const o=document.createElement('option');o.value=c;o.textContent=LN[c];sel.appendChild(o)}
+  if(S.ocr&&![...sel.options].some(o=>o.value===S.ocr))S.ocr='por';sel.value=S.ocr;
+}$('#saveBtn').addEventListener('click',()=>savePdf());
 $('#autoPdf').addEventListener('change',e=>{S.autoPdf=e.target.checked;save()});
 $('#penBtn').addEventListener('click',()=>setPen(!pen));$('#dockPen').addEventListener('click',()=>setPen(!pen));
 $('#drops').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.pen=b.dataset.v;apply();setPen(true)});
@@ -1233,8 +1306,8 @@ $('#toc').addEventListener('click',e=>{const b=e.target.closest('button[data-p]'
 /* ---------- arquivos recentes ---------- */
 let curRecent=null;
 const IDB={db:null,
-  open(){if(this.db)return Promise.resolve(this.db);return new Promise((res,rej)=>{try{const r=indexedDB.open('laplace',1);r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});r.onsuccess=()=>{this.db=r.result;res(r.result)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
-  async tx(mode,fn){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('files',mode),q=fn(t.objectStore('files'));t.oncomplete=()=>res(q&&'result' in q?q.result:undefined);t.onerror=t.onabort=()=>rej(t.error)})},
+  open(){if(this.db)return Promise.resolve(this.db);return new Promise((res,rej)=>{try{const r=indexedDB.open('laplace',2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('files'))d.createObjectStore('files',{keyPath:'id'});if(!d.objectStoreNames.contains('docs'))d.createObjectStore('docs',{keyPath:'k'})};r.onsuccess=()=>{this.db=r.result;res(r.result)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
+  async tx(st,mode,fn){if(typeof mode==='function'){fn=mode;mode=st;st='files'}const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction(st,mode),q=fn(t.objectStore(st));t.oncomplete=()=>res(q&&'result' in q?q.result:undefined);t.onerror=t.onabort=()=>rej(t.error)})},
   all(){return this.tx('readonly',s=>s.getAll())},get(id){return this.tx('readonly',s=>s.get(id))},put(v){return this.tx('readwrite',s=>s.put(v))},del(id){return this.tx('readwrite',s=>s.delete(id))}};
 const posMap=()=>{try{return JSON.parse(localStorage.getItem('laplace-pos')||'{}')}catch(e){return{}}};
 function savePos(){if(!curRecent||!words.length)return;try{const m=posMap();m[curRecent]={i:firstVisible(),pct:Math.round(root.scrollHeight>innerHeight?scrollY/(root.scrollHeight-innerHeight)*100:0)};localStorage.setItem('laplace-pos',JSON.stringify(m))}catch(e){}}
@@ -1314,7 +1387,7 @@ paras=SAMPLE;loadHl();apply();render();setPlayBtn();
 }
 </script>
 <script>
-if('serviceWorker' in navigator&&location.protocol!=='file:'){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}
+if('serviceWorker' in navigator&&location.protocol!=='file:'&&!window.laplaceNative){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}
 </script>
 </body>
 </html>
