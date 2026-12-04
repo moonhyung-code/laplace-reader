@@ -460,7 +460,8 @@ html{-webkit-text-size-adjust:100%}
     <p class="hint">PDF (com texto ou escaneado), EPUB, DOCX, ODT, RTF, TXT, Markdown, HTML, CSV e imagens (PNG, JPG, WEBP, BMP, GIF).</p>
     <p class="sub">Atalhos</p>
     <p class="hint"><kbd>L</kbd> ouvir · <kbd>Espaço</kbd> pausar a voz · <kbd>R</kbd> palavra a palavra · <kbd>F</kbd> tela cheia · <kbd>J</kbd>/<kbd>K</kbd> parágrafos · <kbd>B</kbd> leitura biônica · <kbd>G</kbd> grifar · <kbd>1</kbd>–<kbd>6</kbd> cor na seleção · <kbd>Ctrl</kbd>+<kbd>S</kbd> salvar PDF.</p>
-    <button class="btn" id="reset" style="width:100%;margin-top:12px">Restaurar padrão</button>
+    <a class="btn" id="winDl" href="https://github.com/moonhyung-code/laplace-reader/releases/latest" target="_blank" rel="noopener" style="width:100%;margin-top:12px;justify-content:center;text-decoration:none;box-sizing:border-box">Baixar para Windows</a>
+    <button class="btn" id="reset" style="width:100%;margin-top:8px">Restaurar padrão</button>
     <button class="btn" id="clearCache" style="width:100%;margin-top:8px">Limpar cache de livros</button>
   </div></details>
 </aside>
@@ -595,6 +596,7 @@ $('#follow').addEventListener('change',e=>{S.follow=e.target.checked;save()});
 $('#forceOcr').addEventListener('change',e=>{S.forceOcr=e.target.checked;save()});
 $('#ocr').addEventListener('change',e=>{S.ocr=e.target.value;save()});
 $('#reset').addEventListener('click',()=>{S={...D};apply();render();fillVoices()});
+if(window.laplaceNative){const w=$('#winDl');if(w)w.remove()}
 $('#clearCache').addEventListener('click',async()=>{await DocCache.clear();say('Cache de livros apagado. O próximo arquivo aberto será processado do zero.')});
 
 /* ---------- renderização ---------- */

@@ -34,4 +34,11 @@ Veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Versão para Windows
 
-Há uma versão para computador, com OCR nativo mais rápido e funcionamento totalmente offline. O código fica na pasta [`desktop/`](desktop/), e o instalador pronto é distribuído à parte (veja a página de Releases, quando houver).
+**[⬇ Baixar o Laplace Reader para Windows](https://github.com/moonhyung-code/laplace-reader/releases/latest)** (Windows 10 e 11, 64 bits)
+
+- `Laplace-Reader-Setup-<versão>.exe`: instalador. Não pede administrador; cria atalhos na área de trabalho e no menu Iniciar.
+- `Laplace-Reader-Portatil-<versão>.zip`: versão portátil. Extraia e abra `Laplace Reader.exe`, sem instalar.
+
+A versão para computador tem OCR nativo em paralelo (bem mais rápido), funciona sem internet e salva os grifos direto no disco. Como o instalador não tem assinatura digital, o Windows pode mostrar "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**.
+
+O código fica na pasta [`desktop/`](desktop/).
