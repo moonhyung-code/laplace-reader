@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const WEB = process.env.LAPLACE_WEB || path.join(ROOT, '..');
+const WEB = process.env.LAPLACE_WEB || process.env.LAPLACE_WEB_DIR || path.join(ROOT, '..');
 const APP = path.join(ROOT, 'app');
 const TESS_SRC = process.env.LAPLACE_TESS_SRC || '/tmp/tessbin';
 
