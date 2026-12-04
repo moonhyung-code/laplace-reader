@@ -10,7 +10,7 @@
   "scripts": {
     "prepare-app": "node scripts/prepare.js",
     "start": "electron .",
-    "dist": "node scripts/prepare.js && electron-builder --win dir --x64 && makensis -DVERSION=1.0.0 build/installer.nsi && node scripts/zip.js"
+    "dist": "node scripts/prepare.js && electron-builder --win dir --x64 && makensis -DVERSION=$npm_package_version build/installer.nsi && node scripts/zip.js"
   },
   "devDependencies": {
     "@fontsource/andika": "^5.3.0",

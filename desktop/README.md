@@ -8,9 +8,13 @@ Versão para computador do Laplace Reader. É o mesmo app da pasta acima, com:
 - **Fontes embutidas:** funciona totalmente sem internet.
 - **"Abrir com":** PDF, EPUB, DOCX, ODT, RTF, TXT e MD aparecem com o Laplace Reader no menu "Abrir com" do Windows, sem trocar o programa padrão.
 
+## Publicação automática
+
+Ao enviar uma tag `v*` (por exemplo `v1.0.1`) ao GitHub, o workflow `.github/workflows/windows-release.yml` gera o instalador e a versão portátil e publica os dois na página de download (Releases). Atualize `version` em `desktop/package.json` antes.
+
 ## Como gerar o instalador
 
-Requisitos: Node.js 20+, `makensis` (NSIS 3) e `zip`. O Tesseract para Windows (com as DLLs e a pasta `tessdata`) deve estar numa pasta apontada por `LAPLACE_TESS_SRC`.
+Requisitos: Node.js 20+, `makensis` (NSIS 3) e `zip`. O Tesseract para Windows (com as DLLs e a pasta `tessdata`) deve estar numa pasta apontada por `LAPLACE_TESS_SRC`; gere essa pasta com `python scripts/fetch_tesseract.py /caminho/tessbin` (requer `pip install zstandard pefile`).
 
 ```
 cd desktop
