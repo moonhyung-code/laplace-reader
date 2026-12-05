@@ -1,5 +1,5 @@
 // Laplace Reader — funciona sem internet depois da primeira visita.
-const VERSION='laplace-v2';
+const VERSION='laplace-v3';
 const CORE=['./','index.html','manifest.webmanifest','icons/icon-192.png','icons/apple-touch-icon.png',
   'lib/pdf.min.js','lib/pdf.worker.min.js','lib/cipher.js','lib/pdf-lib.min.js','lib/jszip.min.js','lib/mammoth.browser.min.js','lib/tesseract.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(VERSION).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()))});

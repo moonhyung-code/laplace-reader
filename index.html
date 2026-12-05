@@ -368,6 +368,10 @@ header{padding-top:env(safe-area-inset-top)!important;height:calc(var(--hbar) + 
 @media(max-width:900px){.wrap aside#aside{top:auto!important;padding-bottom:calc(84px + env(safe-area-inset-bottom))!important}}
 #rsvp{padding-top:max(22px,env(safe-area-inset-top))!important;padding-bottom:max(22px,env(safe-area-inset-bottom))!important}
 html{-webkit-text-size-adjust:100%}
+/* fundo de couro numa camada fixa: não é redesenhado a cada rolagem */
+body{background-image:none;background-attachment:scroll}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:radial-gradient(ellipse 75% 45% at 50% 0%,var(--candle-glow),transparent 70%),radial-gradient(circle at 50% 50%,transparent 45%,rgba(4,2,1,0.78) 100%),var(--tex-leather),linear-gradient(180deg,#16100c 0%,#0f0a08 50%,#0b0705 100%)}
+#text>p,#text>h3{content-visibility:auto;contain-intrinsic-block-size:auto calc(var(--l,2) * var(--fs,20px) * var(--lh,1.75))}
 </style>
 </head>
 <body>
@@ -623,18 +627,16 @@ html{-webkit-text-size-adjust:100%}
   </div>
 </section>
 
-<script src="lib/pdf.min.js"></script>
-<script src="lib/cipher.js"></script>
-<script src="lib/tesseract.min.js"></script>
-<script src="lib/jszip.min.js"></script>
-<script src="lib/mammoth.browser.min.js"></script>
-<script src="lib/pdf-lib.min.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const LIB=new URL('lib/',location.href).href;
-if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc=LIB+'pdf.worker.min.js';
+// bibliotecas pesadas só são carregadas quando um formato precisa delas
+const LIBS={pdf:['pdf.min.js','cipher.js'],ocr:['tesseract.min.js'],zip:['jszip.min.js'],docx:['mammoth.browser.min.js'],pdflib:['pdf-lib.min.js']},_ld={};
+const loadScript=src=>_ld[src]||(_ld[src]=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=LIB+src;sc.async=false;sc.onload=res;sc.onerror=()=>{delete _ld[src];sc.remove();rej(new Error('Não consegui carregar um componente do leitor ('+src+').'))};document.head.appendChild(sc)}));
+async function need(k){await Promise.all(LIBS[k].map(loadScript));if(k==='pdf')pdfjsLib.GlobalWorkerOptions.workerSrc=LIB+'pdf.worker.min.js'}
+const idle=f=>(window.requestIdleCallback||(c=>setTimeout(c,1500)))(f,{timeout:4000});
 
 const FONTS=['IM Fell English','Cormorant Garamond','Literata','Source Serif 4','Merriweather','Lora','EB Garamond','Crimson Pro','Atkinson Hyperlegible','Lexend','Andika','Nunito','Inter','IBM Plex Mono'];
 const HL={amarelo:'#d99b26',rosa:'#b93030',verde:'#2e7d5b',azul:'#305c9b',lilas:'#764294',laranja:'#785c40'};
@@ -651,7 +653,7 @@ const SAMPLE=[
  {t:'Pressione F para a tela cheia e deixe só a folha à sua frente. Clique em qualquer palavra para marcá-la e pressione R para seguir dali, uma palavra de cada vez.'}
 ];
 const ALTAR=`<div class="altar"><svg class="engr" viewBox="0 0 120 110" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><path d="M60 6c4 6 6 10 6 14a6 6 0 0 1-12 0c0-4 2-8 6-14z"/><path d="M60 13c1.5 3 2 5 2 7a2 2 0 0 1-4 0c0-2 .5-4 2-7z"/><path d="M53 27h14v34H53z"/><path d="M53 33c3 2 3 6 0 9M67 30c-2 3-2 7 0 10"/><path d="M57 27v-2h6v2"/><path d="M22 98c0-16 10-26 24-26s24 10 24 26"/><path d="M30 98v-8M38 98v-6M46 98v-7M54 98v-6M62 98v-8"/><ellipse cx="37" cy="84" rx="5" ry="6"/><ellipse cx="55" cy="84" rx="5" ry="6"/><path d="M46 88l-2 5h4z"/><path d="M40 61h40l6 6H34z"/><path d="M10 104h100"/><path d="M74 100c6-14 18-20 30-18M78 100c4-10 12-14 22-14"/><path d="M84 101l2-5 3 5"/></g></svg><h4>Nenhum documento aberto</h4><p>Arraste até aqui um PDF, EPUB, DOCX, TXT ou a foto de uma página — ou</p><label class="btn pri seal" for="file">Abrir tomo</label><div class="altrec" id="altarRecents"></div><p class="sample">Abaixo, um texto de exemplo para experimentar as ferramentas.</p></div>`;
-let paras=[],words=[],marker=0,isSample=true,docKey='exemplo',docLang='pt-BR',hl={},docPdf=null,geo=[],spans=[],pen=false,lastHl=-1,dirty=false;
+let pEls=[],markEl=null,speakEl=null,onEl=null,paras=[],words=[],marker=0,isSample=true,docKey='exemplo',docLang='pt-BR',hl={},docPdf=null,geo=[],spans=[],pen=false,lastHl=-1,dirty=false;
 
 /* ---------- ajustes ---------- */
 const D={bio:true,bioR:45,fix:'tinta',focus:'off',rh:2,mk:'amarelo',theme:'pergaminho',font:'IM Fell English',fs:20,lh:1.75,w:66,ls:0,ws:0,wpm:300,rate:1,voice:'',follow:true,ocr:'por',forceOcr:false,pen:'amarelo',autoPdf:false};
@@ -712,11 +714,11 @@ function render(){
   paras.forEach((p,pi)=>{
     if(p.sec&&p.sec!==lastSec){if(lastSec)html+=`<span class="pg">${esc(p.sec)}</span>`;lastSec=p.sec}
     const ws=p.t.split(/\s+/).filter(Boolean).map(w=>{const i=words.length;words.push({w,p:pi});return i});
-    const tag=p.h?'h3':'p';
-    html+=`<${tag} data-p="${pi}">`+ws.map(i=>{const c=hl[i];const j=c&&hl[i+1]===c&&words[i+1]?.p===pi;
+    const tag=p.h?'h3':'p',cpl=S.w*1.15;
+    html+=`<${tag} data-p="${pi}" style="--l:${Math.ceil(p.t.length/cpl)}">`+ws.map(i=>{const c=hl[i];const j=c&&hl[i+1]===c&&words[i+1]?.p===pi;
       return `<span class="w${j?' hj':''}" data-i="${i}"${c?` data-h="${c}" style="--hc:${HL[c]}"`:''}>${bion(words[i].w)}</span>`}).join(' ')+`</${tag}>`;
   });
-  text.innerHTML=html;spans=[...text.querySelectorAll('.w')];
+  text.innerHTML=html;spans=[...text.querySelectorAll('.w')];pEls=[...text.querySelectorAll('[data-p]')];markEl=speakEl=onEl=null;
   if(marker>=words.length)marker=0;
   mark(marker,false);
   const mins=Math.max(1,Math.round(words.length/230));
@@ -727,14 +729,15 @@ function render(){
 }
 const wEl=i=>spans[i]||null;
 function mark(i,scroll){
-  text.querySelector('.w.mark')?.classList.remove('mark');
-  const el=wEl(i);marker=i;
+  markEl?.classList.remove('mark');
+  const el=wEl(i);marker=i;markEl=el;
   if(el){el.classList.add('mark');if(scroll)el.scrollIntoView({block:'center',behavior:'smooth'})}
 }
+function pAt(y){let lo=0,hi=pEls.length-1,a=-1;while(lo<=hi){const m=(lo+hi)>>1;if(pEls[m].getBoundingClientRect().bottom>y){a=m;hi=m-1}else lo=m+1}return a}
 function firstVisible(){
   const el=wEl(marker);
   if(el){const r=el.getBoundingClientRect();if(r.bottom>0&&r.top<innerHeight)return marker}
-  for(const p of text.querySelectorAll('[data-p]')){if(p.getBoundingClientRect().bottom>90){const w=p.querySelector('.w');if(w)return +w.dataset.i}}
+  for(let k=Math.max(0,pAt(90));k<pEls.length&&k>=0;k++){const w=pEls[k].querySelector('.w');if(w)return +w.dataset.i}
   return 0;
 }
 text.addEventListener('click',e=>{
@@ -750,7 +753,10 @@ pop.innerHTML='<div class="hrow">'+Object.entries(HL).map(([k,c],n)=>`<button da
 function selectedWords(){
   const s=getSelection();if(s.isCollapsed||!s.rangeCount)return[];
   const r=s.getRangeAt(0);if(!text.contains(r.commonAncestorContainer))return[];
-  return [...text.querySelectorAll('.w')].filter(w=>r.intersectsNode(w)).map(w=>+w.dataset.i);
+  const n=spans.length;if(!n)return[];
+  let lo=0,hi=n-1,a=n;while(lo<=hi){const m=(lo+hi)>>1;if(r.comparePoint(spans[m],spans[m].childNodes.length)>=0){a=m;hi=m-1}else lo=m+1}
+  lo=0;hi=n-1;let b=-1;while(lo<=hi){const m=(lo+hi)>>1;if(r.comparePoint(spans[m],0)<=0){b=m;lo=m+1}else hi=m-1}
+  const out=[];for(let i=a;i<=b;i++)if(r.intersectsNode(spans[i]))out.push(i);return out;
 }
 function showPop(){
   if(pen){pop.hidden=true;return}
@@ -759,7 +765,7 @@ function showPop(){
   const r=getSelection().getRangeAt(0).getBoundingClientRect();
   pop.hidden=false;const pw=pop.offsetWidth;
   pop.style.left=Math.max(8,Math.min(innerWidth-pw-8,r.left+r.width/2-pw/2))+'px';
-  pop.style.top=(r.top>70?r.top-54:r.bottom+10)+'px';
+  const ph=pop.offsetHeight||60;pop.style.top=Math.max(70,Math.min(innerHeight-ph-8,r.top>70?r.top-ph-8:r.bottom+10))+'px';
 }
 document.addEventListener('selectionchange',()=>{clearTimeout(showPop.t);showPop.t=setTimeout(showPop,180)});
 function applyHl(c){
@@ -796,20 +802,22 @@ $('#hlClear').addEventListener('click',()=>{const ix=Object.keys(hl).map(Number)
 /* ---------- foco por parágrafo ---------- */
 let curPara=0;
 function setPara(i,scroll){
-  const els=text.querySelectorAll('[data-p]');if(!els.length)return;
+  const els=pEls;if(!els.length)return;
   const k=Math.max(0,Math.min(els.length-1,i|0));curPara=k;
-  text.querySelector('.on')?.classList.remove('on');
+  onEl?.classList.remove('on');onEl=els[k];
   els[k].classList.add('on');
   if(scroll)els[k].scrollIntoView({block:'center',behavior:'smooth'});
 }
 
 /* ---------- régua ---------- */
 const ruler=$('#ruler');
-const moveRuler=y=>{ruler.style.top=(y-ruler.offsetHeight/2)+'px'};
-addEventListener('pointermove',e=>{if(S.focus==='ruler'&&!tts.on&&!e.target.closest('aside,header,#player'))moveRuler(e.clientY)});
+let rulerY=0,rulerF=0;
+const moveRuler=y=>{rulerY=y;if(!rulerF)rulerF=requestAnimationFrame(()=>{rulerF=0;ruler.style.top=(rulerY-ruler.offsetHeight/2)+'px'})};
+addEventListener('pointermove',e=>{if(S.focus==='ruler'&&!tts.on&&!e.target.closest('aside,header,#player'))moveRuler(e.clientY)},{passive:true});
 addEventListener('touchmove',e=>{if(S.focus==='ruler'&&!tts.on)moveRuler(e.touches[0].clientY)},{passive:true});
 moveRuler(innerHeight*0.4);
-addEventListener('scroll',()=>{const h=root.scrollHeight-innerHeight;$('#prog').style.width=(h>0?scrollY/h*100:0)+'%';if(!pop.hidden)showPop()},{passive:true});
+let progF=0;const prog=$('#prog');
+addEventListener('scroll',()=>{if(progF)return;progF=requestAnimationFrame(()=>{progF=0;const h=root.scrollHeight-innerHeight;prog.style.width=(h>0?scrollY/h*100:0)+'%';if(!pop.hidden)showPop()})},{passive:true});
 
 /* ---------- voz ---------- */
 const synth=window.speechSynthesis;
@@ -831,8 +839,8 @@ function pickVoice(){const vs=voices();if(S.voice){const v=vs.find(v=>v.voiceURI
 const endS=w=>/[.!?…:;]["”»)\]]?$/.test(w||'');
 function chunkEnd(i){const p=words[i].p;let j=i;while(j<words.length&&words[j].p===p){j++;if((endS(words[j-1].w)&&j-i>=5)||j-i>=45)break}return j}
 function speakMark(k,scroll=true){
-  tts.i=k;text.querySelector('.w.speak')?.classList.remove('speak');
-  const el=wEl(k);if(!el)return;el.classList.add('speak');
+  tts.i=k;speakEl?.classList.remove('speak');
+  const el=wEl(k);speakEl=el;if(!el)return;el.classList.add('speak');
   if(S.focus==='para'&&words[k])setPara(words[k].p);
   const r=el.getBoundingClientRect();
   if(S.focus==='ruler')moveRuler(r.top+r.height/2);
@@ -861,7 +869,7 @@ function speakFrom(i){
 function estimate(i,j,u){let k=i;const step=()=>{if(tts.utt!==u||tts.gotB||!tts.playing)return;const w=words[k]?.w||'';speakMark(k);k++;if(k<j)tts.est=setTimeout(step,(w.length*58+140)/S.rate*(endS(w)?1.6:1))};step()}
 function setPlayBtn(){$('#pPlay').innerHTML=tts.playing?'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>':'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';$('#pPlay').setAttribute('aria-label',tts.playing?'Pausar':'Continuar')}
 function ttsPause(){tts.playing=false;tts.utt=null;clearTimeout(tts.est);synth&&synth.cancel();setPlayBtn()}
-function ttsStop(){ttsPause();tts.on=false;document.body.classList.remove('speaking');text.querySelector('.w.speak')?.classList.remove('speak');mark(tts.i,false)}
+function ttsStop(){ttsPause();tts.on=false;document.body.classList.remove('speaking');speakEl?.classList.remove('speak');speakEl=null;mark(tts.i,false)}
 function ttsToggle(){if(!tts.on)speakFrom(firstVisible());else if(tts.playing)ttsPause();else speakFrom(tts.i)}
 function ttsRestart(){if(tts.on&&tts.playing)speakFrom(tts.i)}
 function sentenceJump(i,dir){
@@ -937,7 +945,7 @@ function rtfToText(s){
   return s.replace(/\n(?!\n)/g,'\n\n');
 }
 async function epubParas(buf){
-  const zip=await JSZip.loadAsync(buf);
+  await need('zip');const zip=await JSZip.loadAsync(buf);
   const xml=s=>new DOMParser().parseFromString(s,'application/xml');
   const cont=xml(await zip.file('META-INF/container.xml').async('string'));
   const opfPath=cont.querySelector('rootfile').getAttribute('full-path'),base=opfPath.includes('/')?opfPath.slice(0,opfPath.lastIndexOf('/')+1):'';
@@ -958,7 +966,7 @@ async function epubParas(buf){
   return out;
 }
 async function odtParas(buf){
-  const zip=await JSZip.loadAsync(buf);
+  await need('zip');const zip=await JSZip.loadAsync(buf);
   const d=new DOMParser().parseFromString(await zip.file('content.xml').async('string'),'application/xml');
   const out=[];const walk=el=>{for(const c of el.children){if(c.localName==='h'||c.localName==='p'){const t=clean(c.textContent);if(t)out.push({t,h:c.localName==='h'?1:0})}else walk(c)}};
   walk(d.documentElement);return out;
@@ -970,7 +978,7 @@ const DESK=window.laplaceNative||null,NAT=DESK&&DESK.native?DESK:null;let curPat
 const TD={};let ocrPool=null;
 const ocrN=()=>NAT?Math.max(1,NAT.cores||2):Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
 async function getPool(){
-  if(!window.Tesseract)throw new Error('O motor de OCR não carregou.');
+  await need('ocr');
   if(ocrPool&&ocrPool.lang===S.ocr)return ocrPool;
   if(ocrPool){const old=ocrPool;ocrPool=null;old.ws.forEach(w=>w.terminate().catch(()=>{}))}
   say('Preparando o reconhecimento de texto (primeira vez pode levar alguns segundos)…',null,true);
@@ -1070,7 +1078,7 @@ async function pageHighlights(page,p){
     return {p,rs,c:a.color?[...a.color]:[255,228,92]}})}catch(e){return[]}
 }
 async function pdfParas(buf){
-  if(!window.pdfjsLib)throw new Error('O leitor de PDF não carregou.');
+  await need('pdf');idle(()=>need('pdflib').catch(()=>{}));
   const orig=buf.slice();
   const pdf=await pdfjsLib.getDocument({data:buf}).promise;const N=pdf.numPages;
   const fp=pdf.fingerprints&&pdf.fingerprints[0]||'';
@@ -1204,7 +1212,7 @@ async function loadFiles(list,opt={}){
       const e=ext(f);
       if(e==='pdf'||f.type==='application/pdf'){ps=await pdfParas(new Uint8Array(await f.arrayBuffer()));if(ps.cached)note='Texto carregado do cache — este livro já tinha sido processado antes.';else if(ps.learnPages||ps.decPages)note=`Este PDF usa fontes sem mapa de letras. O Laplace Reader aprendeu a decifrá-las por OCR em ${ps.learnPages} página${ps.learnPages===1?'':'s'} e decodificou ${ps.decPages} direto pelo código da fonte${ps.ocrPages?`; ${ps.ocrPages} página${ps.ocrPages>1?'s foram lidas':' foi lida'} só por OCR`:''}.`;else if(ps.ocrPages)note=`${ps.ocrPages} página${ps.ocrPages>1?'s':''} sem texto utilizável (escaneada ou com fonte sem mapa de letras) ${ps.ocrPages>1?'foram lidas':'foi lida'} por OCR — confira trechos estranhos.`}
       else if(e==='epub')ps=await epubParas(await f.arrayBuffer());
-      else if(e==='docx'){if(!window.mammoth)throw new Error('O leitor de DOCX não carregou.');ps=htmlToParas((await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value)}
+      else if(e==='docx'){await need('docx');ps=htmlToParas((await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value)}
       else if(e==='odt')ps=await odtParas(await f.arrayBuffer());
       else if(e==='rtf')ps=textToParas(rtfToText(await f.text()));
       else if(['html','htm','xhtml'].includes(e))ps=htmlToParas(await f.text());
@@ -1293,6 +1301,7 @@ function importHl(){
   return n;
 }
 async function buildPdf(){
+  await need('pdflib');
   const {PDFDocument,PDFName,PDFHexString,PDFString,PDFArray,PDFDict}=PDFLib;
   const doc=await PDFDocument.load(docPdf.orig,{ignoreEncryption:true,updateMetadata:false});
   const pages=doc.getPages(),ctx=doc.context,f2=v=>(+v).toFixed(2);
@@ -1329,7 +1338,7 @@ function updSave(){
   $('#saveInfo').textContent=!on?'':true?'Os grifos ficam guardados neste navegador enquanto você lê. Ao salvar, eles viram destaques de verdade dentro do PDF — e voltam quando você reabre o arquivo aqui.':'Abra o Laplace Reader pelo claude.ai para baixar o PDF grifado. Os grifos continuam guardados neste navegador.';
 }
 async function savePdf(auto){
-  if(!docPdf||!window.PDFLib)return;
+  if(!docPdf)return;
   if(saving){saveAgain=true;return}
   if(!hlRuns().length&&!docPdf.anns.length){if(!auto)say('Grife algum trecho antes de salvar.');return}
   saving=true;
@@ -1405,7 +1414,7 @@ function buildToc(){
   const hs=paras.map((p,i)=>({p,i})).filter(x=>x.p.h);
   $('#toc').innerHTML=hs.length?hs.map(({p,i})=>{const pg=pageOf(i);return `<li><button data-p="${i}"><span class="tt">${esc(p.t.length>90?p.t.slice(0,88)+'…':p.t)}</span><span class="dl"></span><span class="fo">${pg?pg:''}</span></button></li>`}).join(''):'<li class="empty">Este documento não tem capítulos identificados.</li>';
 }
-$('#toc').addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b)return;const el=text.querySelector(`[data-p="${b.dataset.p}"]`);if(el){el.scrollIntoView({block:'start',behavior:'smooth'});document.body.classList.remove('menu');b.closest('details').open=false}});
+$('#toc').addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b)return;const el=pEls[+b.dataset.p];if(el){el.scrollIntoView({block:'start',behavior:'smooth'});document.body.classList.remove('menu');b.closest('details').open=false}});
 /* ---------- arquivos recentes ---------- */
 let curRecent=null;
 const IDB={db:null,
@@ -1450,8 +1459,8 @@ setInterval(savePos,4000);addEventListener('pagehide',savePos);
 let folioT=0;
 function updFolio(){
   const f=$('#folio');if(!words.length){f.textContent='';return}
-  let p=null;for(const el of text.querySelectorAll('[data-p]')){if(el.getBoundingClientRect().bottom>innerHeight*0.3){p=+el.dataset.p;break}}
-  if(p==null)return;
+  const p=pAt(innerHeight*0.3);
+  if(p<0)return;
   const h=root.scrollHeight-innerHeight,pct=Math.round(h>0?scrollY/h*100:0),pg=pageOf(p);
   const last=pageOf(paras.length-1);
   f.textContent=(pg?`Página ${pg}${last?' de '+last:''} · `:'')+`${pct}%`;
