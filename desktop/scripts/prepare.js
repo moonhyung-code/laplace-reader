@@ -22,7 +22,8 @@ const FONTS = [
   ['atkinson-hyperlegible', [400, 700]], ['crimson-pro', [400, 700]], ['eb-garamond', [400, 700]],
   ['ibm-plex-mono', [400, 700]], ['inter', [400, 500, 600, 700]], ['lexend', [300, 400, 700]],
   ['literata', [400, 700]], ['lora', [400, 700]], ['merriweather', [400, 700]],
-  ['nunito', [400, 800]], ['source-serif-4', [400, 700]]
+  ['nunito', [400, 800]], ['source-serif-4', [400, 700]],
+  ['unifrakturmaguntia', [400]], ['playfair-display-sc', [400]]
 ];
 const FDIR = path.join(APP, 'fonts');
 fs.mkdirSync(FDIR, { recursive: true });
